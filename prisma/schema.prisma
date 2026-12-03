@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Pod {
+  id             String     @id @default(cuid())
+  name           String     @unique
+  description    String?
+  leadEmployeeId String?
+  employees      Employee[] @relation("PodEmployees")
+  brands         Brand[]
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+}
+
+model Employee {
+  id                 String               @id @default(cuid())
+  employeeCode       String               @unique
+  name               String
+  email              String               @unique
+  roleType           String               @default("SPECIALIST") // SPECIALIST | POD_LEAD | FLOATER
+  podId              String
+  pod                Pod                  @relation("PodEmployees", fields: [podId], references: [id], onDelete: Cascade)
+  defaultShift       String               @default("GENERAL") // MORNING | GENERAL | EVENING
+  weeklyOffsPerWeek  Int                  @default(1)
+  maxConsecutiveDays Int                  @default(6)
+  dailyCapacity      Float                @default(1.0)
+  preferredOffDays   String               @default("[]") // JSON number[] e.g. "[0]"
+  fixedOffDays       String               @default("[]") // JSON number[]
+  isActive           Boolean              @default(true)
+  allocations        ResourceAllocation[]
+  leaves             LeaveRequest[]
+  compOffs           CompOffLedger[]
+  rosterEntries      RosterEntry[]
+  conflicts          RosterConflict[]
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+}
+
+model Brand {
+  id               String                 @id @default(cuid())
+  code             String                 @unique
+  name             String                 @unique
+  podId            String
+  pod              Pod                    @relation(fields: [podId], references: [id], onDelete: Cascade)
+  isActive         Boolean                @default(true)
+  processRules     BrandProcessRule[]
+  holidayOverrides BrandHolidayOverride[]
+  conflicts        RosterConflict[]
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+}
+
+model Process {
+  id          String             @id @default(cuid())
+  code        String             @unique
+  name        String
+  description String?
+  isActive    Boolean            @default(true)
+  brandRules  BrandProcessRule[]
+  conflicts   RosterConflict[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+}
+
+model BrandProcessRule {
+  id                       String               @id @default(cuid())
+  brandId                  String
+  brand                    Brand                @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  processId                String
+  process                  Process              @relation(fields: [processId], references: [id], onDelete: Cascade)
+  operatingMode            String               @default("MON_SAT_EXCEPT_PH") // 365_DAYS | DAILY_EXCEPT_PH | MON_SAT_EXCEPT_PH | CUSTOM_DAYS
+  operatingDays            String               @default("[1,2,3,4,5,6]") // JSON number[] (0=Sun..6=Sat)
+  observesPublicHolidays   Boolean              @default(true)
+  minStaffingDefault       Int                  @default(1)
+  dayOfWeekMinStaffing     String               @default("{}") // JSON Record<string, number>
+  dateMinStaffingOverrides String               @default("{}") // JSON Record<string, number>
+  shiftSlot                String               @default("GENERAL") // MORNING | GENERAL | EVENING
+  allocations              ResourceAllocation[]
+  createdAt                DateTime             @default(now())
+  updatedAt                DateTime             @updatedAt
+
+  @@unique([brandId, processId])
+}
+
+model ResourceAllocation {
+  id                 String           @id @default(cuid())
+  employeeId         String
+  employee           Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  brandProcessRuleId String
+  brandProcessRule   BrandProcessRule @relation(fields: [brandProcessRuleId], references: [id], onDelete: Cascade)
+  shiftSlot          String           @default("GENERAL") // MORNING | GENERAL | EVENING
+  capacityWeight     Float            @default(1.0)
+  isPrimary          Boolean          @default(true)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@unique([employeeId, brandProcessRuleId])
+}
+
+model PublicHoliday {
+  id             String                 @id @default(cuid())
+  date           String                 @unique // YYYY-MM-DD
+  name           String
+  isGlobal       Boolean                @default(true)
+  brandOverrides BrandHolidayOverride[]
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+}
+
+model BrandHolidayOverride {
+  id              String        @id @default(cuid())
+  brandId         String
+  brand           Brand         @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  publicHolidayId String
+  publicHoliday   PublicHoliday @relation(fields: [publicHolidayId], references: [id], onDelete: Cascade)
+  appliesToBrand  Boolean       @default(false)
+
+  @@unique([brandId, publicHolidayId])
+}
+
+model LeaveRequest {
+  id         String   @id @default(cuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  startDate  String // YYYY-MM-DD
+  endDate    String // YYYY-MM-DD
+  type       String   @default("PLANNED_LEAVE") // PLANNED_LEAVE | UNAVAILABLE | COMP_OFF
+  status     String   @default("APPROVED") // APPROVED | PENDING | CANCELLED
+  reason     String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model CompOffLedger {
+  id         String   @id @default(cuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  rosterId   String?
+  roster     Roster?  @relation(fields: [rosterId], references: [id], onDelete: Cascade)
+  eventDate  String // YYYY-MM-DD
+  delta      Int // +1 earned | -1 redeemed
+  reason     String
+  createdAt  DateTime @default(now())
+}
+
+model Roster {
+  id                String          @id @default(cuid())
+  year              Int
+  month             Int // 1..12
+  status            String          @default("DRAFT") // DRAFT | PUBLISHED
+  autoAssignBackups Boolean         @default(false)
+  generatedAt       DateTime        @default(now())
+  publishedAt       DateTime?
+  entries           RosterEntry[]
+  conflicts         RosterConflict[]
+  compOffs          CompOffLedger[]
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@unique([year, month])
+}
+
+model RosterEntry {
+  id               String   @id @default(cuid())
+  rosterId         String
+  roster           Roster   @relation(fields: [rosterId], references: [id], onDelete: Cascade)
+  employeeId       String
+  employee         Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date             String // YYYY-MM-DD
+  dayStatus        String // WORKING | WEEKLY_OFF | PUBLIC_HOLIDAY | PLANNED_LEAVE | COMP_OFF | UNAVAILABLE | BACKUP_COVER
+  shiftSlot        String? // MORNING | GENERAL | EVENING | null
+  assignmentsJson  String   @default("[]") // JSON AssignmentSnapshotItem[]
+  isManualOverride Boolean  @default(false)
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([rosterId, employeeId, date])
+}
+
+model RosterConflict {
+  id              String    @id @default(cuid())
+  rosterId        String
+  roster          Roster    @relation(fields: [rosterId], references: [id], onDelete: Cascade)
+  date            String // YYYY-MM-DD
+  severity        String // ERROR | WARNING
+  code            String
+  brandId         String?
+  brand           Brand?    @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  processId       String?
+  process         Process?  @relation(fields: [processId], references: [id], onDelete: SetNull)
+  employeeId      String?
+  employee        Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  message         String
+  rootCause       String
+  suggestedAction String
+  resolved        Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+}
